@@ -116,6 +116,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ adj
         description: payload.description,
         transactionDate: new Date(payload.transactionDate),
         paymentAccountId: payload.paymentAccountId,
+        paymentMethod: payload.paymentAccountId ? "BANK_TRANSFER" : "CASH",
         approvedBy: auth.user.id,
       },
     });

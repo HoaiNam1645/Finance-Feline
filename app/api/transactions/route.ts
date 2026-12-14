@@ -61,6 +61,7 @@ const schema = z.object({
   transactionRef: z.string().trim().max(191).optional(),
   workshopEmail: z.string().trim().max(191).optional(),
   transactionDate: z.string().datetime().optional(),
+  affectsWallet: z.boolean().optional().default(false),
 });
 
 type CreatePayload = z.infer<typeof schema>;
@@ -99,6 +100,7 @@ async function parseCreateInput(request: Request): Promise<{ payload: CreatePayl
       transactionRef: String(formData.get("transactionRef") ?? "").trim() || undefined,
       workshopEmail: String(formData.get("workshopEmail") ?? "").trim() || undefined,
       transactionDate: formData.get("transactionDate") ? String(formData.get("transactionDate")) : undefined,
+      affectsWallet: String(formData.get("affectsWallet") ?? "") === "true",
     });
     if (!parsed.success) return null;
     return { payload: parsed.data, receiptFiles };
@@ -429,7 +431,8 @@ export async function POST(request: Request) {
         transactionDate: payload.transactionDate
           ? new Date(payload.transactionDate)
           : new Date(),
-        paymentMethod: "SYSTEM_DEFAULT",
+        paymentMethod: payload.paymentAccountId ? "BANK_TRANSFER" : "CASH",
+        affectsWallet: payload.affectsWallet,
         createdBy: auth.user.id,
         approvedBy: auth.user.id,
       },

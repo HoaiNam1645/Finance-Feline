@@ -17,8 +17,9 @@ type WalletEntry = {
   sourceType: "CONVERSION" | "TRANSACTION";
   direction: "IN" | "OUT";
   title: string;
-  amountUsd: number;
-  balanceAfterUsd: number;
+  amount: number;
+  currencyCode: "USD" | "VND";
+  balanceAfter: number;
   occurredAt: string;
   status: string;
   reference: string | null;
@@ -33,8 +34,11 @@ type WalletRow = {
   fullName: string;
   email: string;
   balanceUsd: number;
+  balanceVnd: number;
   totalInUsd: number;
+  totalInVnd: number;
   totalOutUsd: number;
+  totalOutVnd: number;
   conversionHistory: WalletEntry[];
   transactionHistory: WalletEntry[];
 };
@@ -60,6 +64,10 @@ const vndFormatter = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 }
 
 function usd(value: number) {
   return `${usdFormatter.format(value)} USD`;
+}
+
+function money(value: number, currencyCode: "USD" | "VND") {
+  return currencyCode === "USD" ? usd(value) : `${vndFormatter.format(value)} VND`;
 }
 
 export function AccountantWalletsManager({ endpoint, title, description }: WalletsManagerProps) {
@@ -188,9 +196,9 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
                   <p className="text-xs text-muted-foreground">#{entry.id.slice(-6).toUpperCase()}</p>
                 </TableCell>
                 <TableCell className={`text-right font-semibold ${entry.direction === "IN" ? "text-emerald-700" : "text-rose-700"}`}>
-                  {entry.direction === "IN" ? "+" : "-"}{usd(entry.amountUsd)}
+                  {entry.direction === "IN" ? "+" : "-"}{money(entry.amount, entry.currencyCode)}
                 </TableCell>
-                <TableCell className="text-right font-medium">{usd(entry.balanceAfterUsd)}</TableCell>
+                <TableCell className="text-right font-medium">{money(entry.balanceAfter, entry.currencyCode)}</TableCell>
                 <TableCell className="text-right">
                   <Button size="sm" variant="outline" onClick={() => setViewingEntryId(`${entry.sourceType}-${entry.id}`)}>
                     Xem
@@ -226,7 +234,7 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
       <Card>
         <CardHeader>
           <CardTitle>Danh sách ví cá nhân</CardTitle>
-          <CardDescription>Số dư được cộng từ quy đổi và giao dịch thu, sau đó trừ các giao dịch chi USD.</CardDescription>
+          <CardDescription>Chỉ các giao dịch được đánh dấu tác động ví mới cộng/trừ số dư VND hoặc USD.</CardDescription>
         </CardHeader>
         <CardContent className="overflow-x-auto">
           <Table className="min-w-[850px]">
@@ -248,17 +256,16 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
                     <p className="text-xs text-muted-foreground">{wallet.email}</p>
                   </TableCell>
                   <TableCell className="text-right font-medium tabular-nums text-emerald-700">
-                    +{usd(wallet.totalInUsd)}
+                    <p>+{usd(wallet.totalInUsd)}</p>
+                    <p>+{money(wallet.totalInVnd, "VND")}</p>
                   </TableCell>
                   <TableCell className="text-right font-medium tabular-nums text-rose-700">
-                    -{usd(wallet.totalOutUsd)}
+                    <p>-{usd(wallet.totalOutUsd)}</p>
+                    <p>-{money(wallet.totalOutVnd, "VND")}</p>
                   </TableCell>
-                  <TableCell
-                    className={`text-right font-semibold tabular-nums ${
-                      wallet.balanceUsd < 0 ? "text-rose-700" : "text-emerald-700"
-                    }`}
-                  >
-                    {usd(wallet.balanceUsd)}
+                  <TableCell className="text-right font-semibold tabular-nums">
+                    <p className={wallet.balanceUsd < 0 ? "text-rose-700" : "text-emerald-700"}>{usd(wallet.balanceUsd)}</p>
+                    <p className={wallet.balanceVnd < 0 ? "text-rose-700" : "text-emerald-700"}>{money(wallet.balanceVnd, "VND")}</p>
                   </TableCell>
                   <TableCell className="text-right">{wallet.conversionHistory.length + wallet.transactionHistory.length}</TableCell>
                   <TableCell className="text-right">
@@ -348,20 +355,23 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
             <>
               <DialogHeader>
                 <DialogTitle>{viewingWallet.fullName}</DialogTitle>
-                <DialogDescription>{viewingWallet.email} · Số dư {usd(viewingWallet.balanceUsd)}</DialogDescription>
+                <DialogDescription>{viewingWallet.email} · {usd(viewingWallet.balanceUsd)} · {money(viewingWallet.balanceVnd, "VND")}</DialogDescription>
               </DialogHeader>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Tổng tiền vào</p>
                   <p className="font-semibold text-emerald-700">+{usd(viewingWallet.totalInUsd)}</p>
+                  <p className="font-semibold text-emerald-700">+{money(viewingWallet.totalInVnd, "VND")}</p>
                 </div>
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Tổng đã chi từ ví</p>
                   <p className="font-semibold text-rose-700">-{usd(viewingWallet.totalOutUsd)}</p>
+                  <p className="font-semibold text-rose-700">-{money(viewingWallet.totalOutVnd, "VND")}</p>
                 </div>
                 <div className="rounded-md border p-3">
                   <p className="text-xs text-muted-foreground">Số dư</p>
                   <p className="font-semibold">{usd(viewingWallet.balanceUsd)}</p>
+                  <p className="font-semibold">{money(viewingWallet.balanceVnd, "VND")}</p>
                 </div>
               </div>
               <div className="space-y-3">
@@ -372,7 +382,7 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
                 </div>
                 <div>
                   <h3 className="mb-2 font-semibold">Lịch sử sử dụng Thu/Chi</h3>
-                  <p className="mb-3 text-sm text-muted-foreground">Hiển thị riêng các giao dịch thu và chi USD do người dùng xác nhận.</p>
+                  <p className="mb-3 text-sm text-muted-foreground">Chỉ hiển thị giao dịch VND/USD được người xác nhận chọn tác động tới ví.</p>
                   {historyTable(viewingWallet.transactionHistory, "Chưa có giao dịch thu/chi.", "transaction")}
                 </div>
               </div>
@@ -391,8 +401,8 @@ export function AccountantWalletsManager({ endpoint, title, description }: Walle
                 <DialogDescription>#{viewingEntry.id.slice(-6).toUpperCase()} · {new Date(viewingEntry.occurredAt).toLocaleString("vi-VN")}</DialogDescription>
               </DialogHeader>
               <div className="grid gap-3 rounded-md border p-4 text-sm sm:grid-cols-2">
-                <div><p className="text-muted-foreground">Số tiền</p><p className="font-semibold">{viewingEntry.direction === "IN" ? "+" : "-"}{usd(viewingEntry.amountUsd)}</p></div>
-                <div><p className="text-muted-foreground">Số dư sau giao dịch</p><p className="font-semibold">{usd(viewingEntry.balanceAfterUsd)}</p></div>
+                <div><p className="text-muted-foreground">Số tiền</p><p className="font-semibold">{viewingEntry.direction === "IN" ? "+" : "-"}{money(viewingEntry.amount, viewingEntry.currencyCode)}</p></div>
+                <div><p className="text-muted-foreground">Số dư sau giao dịch</p><p className="font-semibold">{money(viewingEntry.balanceAfter, viewingEntry.currencyCode)}</p></div>
                 <div className="sm:col-span-2"><p className="text-muted-foreground">Nội dung</p><p className="font-medium">{viewingEntry.title}</p></div>
                 {viewingEntry.requestedUsd != null ? <div><p className="text-muted-foreground">USD yêu cầu</p><p>{usd(viewingEntry.requestedUsd)}</p></div> : null}
                 {viewingEntry.receivedVnd != null ? <div><p className="text-muted-foreground">VND nhận</p><p>{vndFormatter.format(viewingEntry.receivedVnd)} VND</p></div> : null}

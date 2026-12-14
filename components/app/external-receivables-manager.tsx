@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
-import { Eye, Pencil, Plus, ReceiptText, RefreshCcw, Trash2, XCircle } from "lucide-react";
+import { ExternalLink, Eye, Pencil, Plus, ReceiptText, RefreshCcw, Trash2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -48,11 +48,16 @@ type ExternalReceivablePayment = {
   id: string;
   amountOriginal: string;
   currencyCode: "VND" | "USD";
+  exchangeRateToVnd: string;
   amountVnd: string;
   paymentDate: string;
+  transactionId: string | null;
   note: string | null;
   receiptImagePath: string | null;
   receiptImageName: string | null;
+  receiptImageMimeType: string | null;
+  receiptImageSize: number | null;
+  createdAt: string;
   paymentAccount?: PaymentAccount | null;
   creator: { fullName: string; email: string };
 };
@@ -63,11 +68,15 @@ type ExternalReceivableRow = {
   description: string | null;
   amountOriginal: string;
   currencyCode: "VND" | "USD";
+  exchangeRateToVnd: string;
   amountVnd: string;
   paidAmountVnd: number;
   remainingAmountVnd: number;
   occurredAt: string;
   dueDate: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
   status: ExternalReceivableStatus;
   party: ExternalParty;
   creator: { fullName: string; email: string };
@@ -147,6 +156,7 @@ export function ExternalReceivablesManager() {
   const [paymentCurrency, setPaymentCurrency] = useState<"VND" | "USD">("VND");
   const [paymentDate, setPaymentDate] = useState(dateValue());
   const [paymentAccountId, setPaymentAccountId] = useState("");
+  const [paymentTransactionId, setPaymentTransactionId] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
   const [paymentFile, setPaymentFile] = useState<File | null>(null);
 
@@ -322,17 +332,14 @@ export function ExternalReceivablesManager() {
       toast.error("Số tiền thu phải lớn hơn 0");
       return;
     }
-    if (!paymentAccountId) {
-      toast.error("Vui lòng chọn tài khoản nhận tiền");
-      return;
-    }
     setSaving(true);
     try {
       const formData = new FormData();
       formData.set("amountOriginal", String(amount));
       formData.set("currencyCode", paymentCurrency);
       formData.set("paymentDate", toIsoDate(paymentDate) ?? new Date().toISOString());
-      formData.set("paymentAccountId", paymentAccountId);
+      if (paymentAccountId) formData.set("paymentAccountId", paymentAccountId);
+      if (paymentTransactionId.trim()) formData.set("transactionId", paymentTransactionId.trim());
       if (paymentNote.trim()) formData.set("note", paymentNote.trim());
       if (paymentFile) formData.set("receiptFile", paymentFile);
       const response = await fetch(`/api/external-receivables/${paymentTarget.id}/payments`, {
@@ -347,6 +354,8 @@ export function ExternalReceivablesManager() {
       toast.success("Đã ghi nhận thu tiền");
       setPaymentTarget(null);
       setPaymentAmount("");
+      setPaymentAccountId("");
+      setPaymentTransactionId("");
       setPaymentNote("");
       setPaymentFile(null);
       await loadRows();
@@ -720,11 +729,12 @@ export function ExternalReceivablesManager() {
             </div>
             <div className="space-y-2">
               <Label>Tài khoản nhận tiền</Label>
-              <Select value={paymentAccountId} onValueChange={setPaymentAccountId}>
+              <Select value={paymentAccountId || "__CASH__"} onValueChange={(value) => setPaymentAccountId(value === "__CASH__" ? "" : value)}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Chọn tài khoản" />
+                  <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="__CASH__">Tiền mặt</SelectItem>
                   {paymentAccounts.map((account) => (
                     <SelectItem key={account.id} value={account.id}>
                       {account.accountName} - {account.bankName} - {account.accountNumber}
@@ -732,6 +742,16 @@ export function ExternalReceivablesManager() {
                   ))}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">Không chọn tài khoản ngân hàng sẽ được ghi nhận là tiền mặt.</p>
+            </div>
+            <div className="space-y-2">
+              <Label>Transaction ID</Label>
+              <Input
+                maxLength={191}
+                value={paymentTransactionId}
+                onChange={(event) => setPaymentTransactionId(event.target.value)}
+                placeholder="Mã giao dịch ngân hàng (không bắt buộc)"
+              />
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-2">
@@ -760,52 +780,111 @@ export function ExternalReceivablesManager() {
       </Dialog>
 
       <Dialog open={Boolean(viewingRow)} onOpenChange={(open) => !open && setViewingRow(null)}>
-        <DialogContent className="sm:max-w-3xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
           <DialogHeader>
             <DialogTitle>{viewingRow?.title}</DialogTitle>
             <DialogDescription>{viewingRow ? `${viewingRow.party.name} - ${statusUi(viewingRow.status).label}` : ""}</DialogDescription>
           </DialogHeader>
           {viewingRow ? (
-            <div className="space-y-4">
-              <div className="grid gap-3 rounded-md border p-3 text-sm md:grid-cols-3">
-                <div>
-                  <p className="text-muted-foreground">Phải thu</p>
-                  <p className="font-medium">{money(Number(viewingRow.amountOriginal), viewingRow.currencyCode)}</p>
+            <div className="space-y-5">
+              <div className="grid gap-3 md:grid-cols-3">
+                <Card className="gap-1 p-4">
+                  <p className="text-sm text-muted-foreground">Phải thu</p>
+                  <p className="text-lg font-semibold">{money(Number(viewingRow.amountOriginal), viewingRow.currencyCode)}</p>
+                  <p className="text-xs text-muted-foreground">Quy đổi: {money(Number(viewingRow.amountVnd))}</p>
+                </Card>
+                <Card className="gap-1 p-4">
+                  <p className="text-sm text-muted-foreground">Đã thu</p>
+                  <p className="text-lg font-semibold text-emerald-700">{money(viewingRow.paidAmountVnd)}</p>
+                  <p className="text-xs text-muted-foreground">{viewingRow.payments.length} lần ghi nhận</p>
+                </Card>
+                <Card className="gap-1 p-4">
+                  <p className="text-sm text-muted-foreground">Còn nợ</p>
+                  <p className="text-lg font-semibold text-rose-700">{money(viewingRow.remainingAmountVnd)}</p>
+                  <Badge className={`mt-1 w-fit ${statusUi(viewingRow.status).className}`} variant="outline">
+                    {statusUi(viewingRow.status).label}
+                  </Badge>
+                </Card>
+              </div>
+
+              <div className="space-y-3 rounded-md border p-4">
+                <h3 className="font-semibold">Thông tin công nợ</h3>
+                <div className="grid gap-x-6 gap-y-3 text-sm md:grid-cols-2 lg:grid-cols-3">
+                  <div><p className="text-muted-foreground">Mã công nợ</p><p className="break-all font-medium">{viewingRow.id}</p></div>
+                  <div><p className="text-muted-foreground">Bên nợ</p><p className="font-medium">{viewingRow.party.name}</p></div>
+                  <div><p className="text-muted-foreground">Loại bên nợ</p><p className="font-medium">{partyTypeLabel(viewingRow.party.type)}</p></div>
+                  <div><p className="text-muted-foreground">Người liên hệ</p><p className="font-medium">{viewingRow.party.contactName || "-"}</p></div>
+                  <div><p className="text-muted-foreground">Điện thoại</p><p className="font-medium">{viewingRow.party.contactPhone || "-"}</p></div>
+                  <div><p className="text-muted-foreground">Email</p><p className="break-all font-medium">{viewingRow.party.contactEmail || "-"}</p></div>
+                  <div><p className="text-muted-foreground">Ngày phát sinh</p><p className="font-medium">{new Date(viewingRow.occurredAt).toLocaleString("vi-VN")}</p></div>
+                  <div><p className="text-muted-foreground">Hạn thu</p><p className="font-medium">{viewingRow.dueDate ? new Date(viewingRow.dueDate).toLocaleString("vi-VN") : "Không đặt hạn"}</p></div>
+                  <div><p className="text-muted-foreground">Tỷ giá sang VND</p><p className="font-medium">{Number(viewingRow.exchangeRateToVnd).toLocaleString("vi-VN")}</p></div>
+                  <div><p className="text-muted-foreground">Người tạo</p><p className="font-medium">{viewingRow.creator.fullName}</p><p className="break-all text-xs text-muted-foreground">{viewingRow.creator.email}</p></div>
+                  <div><p className="text-muted-foreground">Tạo lúc</p><p className="font-medium">{new Date(viewingRow.createdAt).toLocaleString("vi-VN")}</p></div>
+                  <div><p className="text-muted-foreground">Cập nhật lúc</p><p className="font-medium">{new Date(viewingRow.updatedAt).toLocaleString("vi-VN")}</p></div>
+                  {viewingRow.cancelledAt ? <div><p className="text-muted-foreground">Hủy lúc</p><p className="font-medium">{new Date(viewingRow.cancelledAt).toLocaleString("vi-VN")}</p></div> : null}
                 </div>
-                <div>
-                  <p className="text-muted-foreground">Đã thu</p>
-                  <p className="font-medium text-emerald-700">{money(viewingRow.paidAmountVnd)}</p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Còn nợ</p>
-                  <p className="font-medium text-rose-700">{money(viewingRow.remainingAmountVnd)}</p>
+                <div className="grid gap-3 text-sm md:grid-cols-2">
+                  <div><p className="text-muted-foreground">Nội dung</p><p className="font-medium">{viewingRow.title}</p></div>
+                  <div><p className="text-muted-foreground">Mô tả</p><p className="whitespace-pre-wrap font-medium">{viewingRow.description || "-"}</p></div>
+                  {viewingRow.party.note ? <div className="md:col-span-2"><p className="text-muted-foreground">Ghi chú bên nợ</p><p className="whitespace-pre-wrap">{viewingRow.party.note}</p></div> : null}
                 </div>
               </div>
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold">Lịch sử thu tiền</h3>
-                <div className="divide-y rounded-md border">
-                  {viewingRow.payments.map((payment) => (
-                    <div key={payment.id} className="grid gap-3 p-3 text-sm md:grid-cols-[1fr_auto]">
-                      <div>
-                        <p className="font-medium">{money(Number(payment.amountOriginal), payment.currencyCode)}</p>
-                        <p className="text-muted-foreground">{new Date(payment.paymentDate).toLocaleDateString("vi-VN")}</p>
-                        <p className="text-muted-foreground">
-                          {payment.paymentAccount
-                            ? `${payment.paymentAccount.accountName} - ${payment.paymentAccount.bankName} - ${payment.paymentAccount.accountNumber}`
-                            : "Không rõ tài khoản"}
-                        </p>
-                        {payment.note ? <p>{payment.note}</p> : null}
+
+              <div className="space-y-3">
+                <h3 className="font-semibold">Lịch sử thu tiền ({viewingRow.payments.length})</h3>
+                <div className="space-y-3">
+                  {viewingRow.payments.map((payment, index) => (
+                    <div key={payment.id} className="rounded-md border p-4 text-sm">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold">Lần thu #{viewingRow.payments.length - index}</p>
+                          <p className="break-all text-xs text-muted-foreground">{payment.id}</p>
+                        </div>
+                        <p className="text-lg font-semibold text-emerald-700">{money(Number(payment.amountOriginal), payment.currencyCode)}</p>
+                      </div>
+                      <div className="grid gap-x-6 gap-y-3 md:grid-cols-2 lg:grid-cols-3">
+                        <div><p className="text-muted-foreground">Giá trị quy đổi</p><p className="font-medium">{money(Number(payment.amountVnd))}</p></div>
+                        <div><p className="text-muted-foreground">Tỷ giá</p><p className="font-medium">{Number(payment.exchangeRateToVnd).toLocaleString("vi-VN")}</p></div>
+                        <div><p className="text-muted-foreground">Ngày thu</p><p className="font-medium">{new Date(payment.paymentDate).toLocaleString("vi-VN")}</p></div>
+                        <div><p className="text-muted-foreground">Người ghi nhận</p><p className="font-medium">{payment.creator.fullName}</p><p className="break-all text-xs text-muted-foreground">{payment.creator.email}</p></div>
+                        <div><p className="text-muted-foreground">Ghi nhận lúc</p><p className="font-medium">{new Date(payment.createdAt).toLocaleString("vi-VN")}</p></div>
+                        <div><p className="text-muted-foreground">Hình thức nhận</p><p className="font-medium">{payment.paymentAccount ? "Chuyển khoản" : "Tiền mặt"}</p></div>
+                        <div><p className="text-muted-foreground">Transaction ID</p><p className="break-all font-medium">{payment.transactionId || "-"}</p></div>
+                        <div><p className="text-muted-foreground">Tài khoản nhận</p><p className="font-medium">{payment.paymentAccount?.accountName ?? "Tiền mặt"}</p></div>
+                        {payment.paymentAccount ? <>
+                          <div><p className="text-muted-foreground">Ngân hàng</p><p className="font-medium">{payment.paymentAccount.bankName}</p></div>
+                          <div><p className="text-muted-foreground">Số tài khoản</p><p className="font-medium">{payment.paymentAccount.accountNumber}</p></div>
+                          <div><p className="text-muted-foreground">Chủ tài khoản</p><p className="font-medium">{payment.paymentAccount.ownerName}</p></div>
+                        </> : null}
+                        <div className="md:col-span-2 lg:col-span-3"><p className="text-muted-foreground">Ghi chú</p><p className="whitespace-pre-wrap font-medium">{payment.note || "-"}</p></div>
                       </div>
                       {payment.receiptImagePath ? (
-                        <a href={payment.receiptImagePath} target="_blank" rel="noreferrer" className="relative block h-24 w-32 overflow-hidden rounded-md border">
-                          <Image src={payment.receiptImagePath} alt={payment.receiptImageName ?? "Chứng từ"} fill className="object-cover" />
-                        </a>
-                      ) : null}
+                        <div className="mt-4 space-y-2 border-t pt-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="font-medium">Chứng từ</p>
+                              <p className="break-all text-xs text-muted-foreground">
+                                {payment.receiptImageName || "Không rõ tên file"}
+                                {payment.receiptImageSize ? ` · ${(payment.receiptImageSize / 1024).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} KB` : ""}
+                              </p>
+                            </div>
+                            <Button size="sm" variant="outline" asChild>
+                              <a href={payment.receiptImagePath} target="_blank" rel="noreferrer">
+                                <ExternalLink className="mr-2 size-4" />Mở file gốc
+                              </a>
+                            </Button>
+                          </div>
+                          <a href={payment.receiptImagePath} target="_blank" rel="noreferrer" className="relative block h-56 overflow-hidden rounded-md border bg-muted/20">
+                            <Image src={payment.receiptImagePath} alt={payment.receiptImageName ?? "Chứng từ"} fill unoptimized className="object-contain" />
+                          </a>
+                        </div>
+                      ) : (
+                        <p className="mt-4 border-t pt-4 text-muted-foreground">Không có ảnh chứng từ.</p>
+                      )}
                     </div>
                   ))}
-                  {!viewingRow.payments.length ? (
-                    <p className="p-3 text-sm text-muted-foreground">Chưa có lần thu tiền nào.</p>
-                  ) : null}
+                  {!viewingRow.payments.length ? <p className="rounded-md border p-4 text-sm text-muted-foreground">Chưa có lần thu tiền nào.</p> : null}
                 </div>
               </div>
             </div>

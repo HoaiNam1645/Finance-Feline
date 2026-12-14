@@ -10,7 +10,8 @@ const createSchema = z.object({
   amountOriginal: z.number().positive(),
   currencyCode: z.enum(["VND", "USD"]),
   paymentDate: z.string().datetime().optional(),
-  paymentAccountId: z.string().trim().min(1),
+  paymentAccountId: z.string().trim().min(1).optional(),
+  transactionId: z.string().trim().max(191).optional(),
   note: z.string().trim().max(1000).optional(),
 });
 
@@ -66,7 +67,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     amountOriginal: parseNumberInput(formData.get("amountOriginal")),
     currencyCode: String(formData.get("currencyCode") ?? ""),
     paymentDate: parseOptionalText(formData.get("paymentDate")),
-    paymentAccountId: formData.get("paymentAccountId"),
+    paymentAccountId: parseOptionalText(formData.get("paymentAccountId")),
+    transactionId: parseOptionalText(formData.get("transactionId")),
     note: parseOptionalText(formData.get("note")),
   });
   if (!parsed.success) {
@@ -87,12 +89,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return fail("Công nợ này đã thu đủ", 400);
   }
 
-  const paymentAccount = await prisma.paymentAccount.findFirst({
-    where: { id: parsed.data.paymentAccountId, isActive: true },
-    select: { id: true },
-  });
-  if (!paymentAccount) {
-    return fail("Tài khoản nhận tiền không hợp lệ", 400);
+  let paymentAccount: { id: string } | null = null;
+  if (parsed.data.paymentAccountId) {
+    paymentAccount = await prisma.paymentAccount.findFirst({
+      where: { id: parsed.data.paymentAccountId, isActive: true },
+      select: { id: true },
+    });
+    if (!paymentAccount) {
+      return fail("Tài khoản nhận tiền không hợp lệ", 400);
+    }
   }
 
   const paidAmountVnd = receivable.payments.reduce((sum, payment) => sum + Number(payment.amountVnd), 0);
@@ -128,7 +133,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       exchangeRateToVnd: exchangeRate(parsed.data.currencyCode),
       amountVnd: paymentAmountVnd,
       paymentDate,
-      paymentAccountId: paymentAccount.id,
+      paymentAccountId: paymentAccount?.id ?? null,
+      transactionId: parsed.data.transactionId ?? null,
       note: parsed.data.note ?? null,
       receiptImagePath: savedReceipt?.filePath ?? null,
       receiptImageName: savedReceipt?.fileName ?? null,

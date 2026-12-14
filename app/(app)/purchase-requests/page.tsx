@@ -24,6 +24,7 @@ import { snapshotFiles } from "@/lib/snapshot-file";
 import { TagInput } from "@/components/app/tag-input";
 import { usePurchaseRequestTour, type TourAudience } from "@/components/app/purchase-request-tour";
 import { CategoryPickerTree } from "@/components/app/category-picker-tree";
+import { CategoryCascadeFilter } from "@/components/app/category-cascade-filter";
 import { buildCategoryTree, collectSelectableCategories } from "@/lib/category-tree";
 import { DIEU_AM_ROLE_CODE } from "@/lib/dieu-am-scope";
 
@@ -358,6 +359,7 @@ export default function PurchaseRequestsPage() {
   const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccount[]>([]);
   const [paymentNote, setPaymentNote] = useState("");
   const [paymentAmountInput, setPaymentAmountInput] = useState("");
+  const [paymentAffectsWallet, setPaymentAffectsWallet] = useState(false);
   const [paymentCurrencyCode, setPaymentCurrencyCode] = useState<"USD" | "VND">("USD");
   const [paymentAccountId, setPaymentAccountId] = useState("");
   const [paymentCategoryId, setPaymentCategoryId] = useState("");
@@ -479,6 +481,15 @@ export default function PurchaseRequestsPage() {
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const categoryTree = useMemo(() => buildCategoryTree(categories, categoryType), [categories, categoryType]);
   const filteredCategories = useMemo(() => collectSelectableCategories(categoryTree), [categoryTree]);
+  const filteredDraftCategoryOptions = useMemo(() => {
+    if (draftKindFilter === "COLLECTION") {
+      return categories.filter((category) => category.type === "INCOME" || category.type === "BOTH");
+    }
+    if (draftKindFilter === "PURCHASE") {
+      return categories.filter((category) => category.type === "EXPENSE" || category.type === "BOTH");
+    }
+    return categories;
+  }, [categories, draftKindFilter]);
   const paginatedRows = useMemo(() => {
     const start = (safeCurrentPage - 1) * pageSize;
     return filteredRows.slice(start, start + pageSize);
@@ -517,6 +528,13 @@ export default function PurchaseRequestsPage() {
       setCategoryId("");
     }
   }, [filteredCategories, categoryId]);
+
+  useEffect(() => {
+    if (categories.length === 0 || draftCategoryFilterId === "__ALL__") return;
+    if (!filteredDraftCategoryOptions.some((category) => category.id === draftCategoryFilterId)) {
+      setDraftCategoryFilterId("__ALL__");
+    }
+  }, [categories.length, draftCategoryFilterId, filteredDraftCategoryOptions]);
 
   useEffect(() => {
     if (!pendingReviewAnchorId) return;
@@ -891,6 +909,7 @@ export default function PurchaseRequestsPage() {
     formData.set("paymentNote", paymentNote);
     formData.set("paymentAmount", String(paymentAmountValue));
     formData.set("paymentCurrencyCode", paymentCurrencyCode);
+    formData.set("affectsWallet", String(paymentAffectsWallet));
     if (paymentCategoryId) {
       formData.set("paymentCategoryId", paymentCategoryId);
     }
@@ -918,6 +937,7 @@ export default function PurchaseRequestsPage() {
     setConfirmingRow(null);
     setPaymentNote("");
     setPaymentAmountInput("");
+    setPaymentAffectsWallet(false);
     setPaymentCurrencyCode("USD");
     setPaymentCategoryId("");
     setPaymentAccountId("");
@@ -1105,12 +1125,12 @@ export default function PurchaseRequestsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <div className="flex flex-wrap items-end gap-2 [&>div]:w-full sm:[&>div]:w-auto" data-tour="filters">
-              <div className="space-y-1">
+            <div className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-12" data-tour="filters">
+              <div className="space-y-1 xl:col-span-2">
                 <Label className="text-xs text-muted-foreground">Khoảng ngày</Label>
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button size="sm" type="button" variant="outline" className="justify-start text-left font-normal">
+                    <Button size="sm" type="button" variant="outline" className="w-full justify-start text-left font-normal">
                       <CalendarIcon className="mr-2 size-4" />
                       {draftDateRange?.from
                         ? `${draftDateRange.from.toLocaleDateString("vi-VN")} - ${
@@ -1124,7 +1144,7 @@ export default function PurchaseRequestsPage() {
                   </PopoverContent>
                 </Popover>
               </div>
-              <div className="min-w-72 flex-1 space-y-1">
+              <div className="space-y-1 xl:col-span-5">
                 <Label className="text-xs text-muted-foreground">Từ khóa</Label>
                 <Input
                   value={draftSearch}
@@ -1132,10 +1152,10 @@ export default function PurchaseRequestsPage() {
                   placeholder="Tìm tiêu đề, mô tả, người tạo, số tiền..."
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-3">
                 <Label className="text-xs text-muted-foreground">Người tạo</Label>
                 <Select value={draftRequesterId} onValueChange={setDraftRequesterId}>
-                  <SelectTrigger className="w-full sm:w-[240px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Người tạo yêu cầu" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1148,29 +1168,13 @@ export default function PurchaseRequestsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">Danh mục</Label>
-                <Select value={draftCategoryFilterId} onValueChange={setDraftCategoryFilterId}>
-                  <SelectTrigger className="w-full sm:w-[220px]">
-                    <SelectValue placeholder="Danh mục" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__ALL__">Tất cả danh mục</SelectItem>
-                    {categories.map((category) => (
-                      <SelectItem key={category.id} value={category.id}>
-                        [{category.type === "BOTH" ? "Thu & Chi" : category.type === "EXPENSE" ? "Chi" : "Thu"}] {categoryDisplayName(category)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-2">
                 <Label className="text-xs text-muted-foreground">Loại yêu cầu</Label>
                 <Select
                   value={draftKindFilter}
                   onValueChange={(value) => setDraftKindFilter(value as "__ALL__" | "PURCHASE" | "COLLECTION")}
                 >
-                  <SelectTrigger className="w-full sm:w-[160px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Loại yêu cầu" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1180,13 +1184,21 @@ export default function PurchaseRequestsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 md:col-span-2 xl:col-span-7">
+                <Label className="text-xs text-muted-foreground">Danh mục</Label>
+                <CategoryCascadeFilter
+                  categories={filteredDraftCategoryOptions}
+                  value={draftCategoryFilterId}
+                  onValueChange={setDraftCategoryFilterId}
+                />
+              </div>
+              <div className="space-y-1 xl:col-span-2">
                 <Label className="text-xs text-muted-foreground">Trạng thái</Label>
                 <Select
                   value={draftStatusFilter}
                   onValueChange={(value) => setDraftStatusFilter(value as PurchaseRequestStatusFilter)}
                 >
-                  <SelectTrigger className="w-full sm:w-[180px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Trạng thái" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1200,7 +1212,7 @@ export default function PurchaseRequestsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex items-end gap-2">
+              <div className="flex h-10 items-center gap-2 xl:col-span-3">
                 <Button size="sm" type="button" onClick={applyFilters}>
                   Lọc
                 </Button>
@@ -1757,6 +1769,7 @@ export default function PurchaseRequestsPage() {
             setConfirmingRow(null);
             setPaymentNote("");
             setPaymentAmountInput("");
+            setPaymentAffectsWallet(false);
             setPaymentCurrencyCode("USD");
             setPaymentCategoryId("");
             setPaymentAccountId("");
@@ -1863,6 +1876,23 @@ export default function PurchaseRequestsPage() {
                 </Select>
               </div>
 
+              <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-4"
+                  checked={paymentAffectsWallet}
+                  onChange={(event) => setPaymentAffectsWallet(event.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium">Tác động tới ví kế toán</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {confirmingRow.kind === "COLLECTION"
+                      ? `Cộng số ${paymentCurrencyCode} thực nhận vào ví của người xác nhận.`
+                      : `Trừ số ${paymentCurrencyCode} thực chuyển khỏi ví của người xác nhận.`}
+                  </span>
+                </span>
+              </label>
+
               <div className="space-y-2" data-tour="pay-transaction-id">
                 <Label>Transaction ID</Label>
                 <Input
@@ -1892,6 +1922,7 @@ export default function PurchaseRequestsPage() {
                 setConfirmingRow(null);
                 setPaymentNote("");
                 setPaymentAmountInput("");
+                setPaymentAffectsWallet(false);
                 setPaymentCurrencyCode("USD");
                 setPaymentCategoryId("");
                 setPaymentAccountId("");

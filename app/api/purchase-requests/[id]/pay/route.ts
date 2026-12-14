@@ -28,6 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   let paymentCurrencyCode: "USD" | "VND" | null = null;
   let paymentAccountId: string | null = null;
   let paymentCategoryId: string | null = null;
+  let affectsWallet = false;
   if (contentType.includes("multipart/form-data")) {
     const formData = await request.formData();
     const incoming = formData.getAll("receiptFiles");
@@ -53,6 +54,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (parsedPaymentCategoryId) {
       paymentCategoryId = parsedPaymentCategoryId;
     }
+    affectsWallet = String(formData.get("affectsWallet") ?? "") === "true";
   } else {
     const body = await request.json().catch(() => null);
     const parsedPaymentAmount = Number((body as { paymentAmount?: unknown } | null)?.paymentAmount);
@@ -71,6 +73,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (parsedPaymentCategoryId) {
       paymentCategoryId = parsedPaymentCategoryId;
     }
+    affectsWallet = (body as { affectsWallet?: unknown } | null)?.affectsWallet === true;
     paymentNote = typeof (body as { paymentNote?: unknown } | null)?.paymentNote === "string"
       ? String((body as { paymentNote?: unknown }).paymentNote)
       : "";
@@ -200,6 +203,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           transactionDate: new Date(),
           paymentMethod: "BANK_TRANSFER",
           paymentAccountId,
+          affectsWallet,
           createdBy: auth.user.id,
           approvedBy: auth.user.id,
           purchaseRequestId: purchaseRequest.id,

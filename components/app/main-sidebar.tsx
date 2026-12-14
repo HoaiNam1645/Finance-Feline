@@ -43,7 +43,7 @@ const links = [
       { href: "/dashboard/supplier", label: "Supplier", roles: ["ADMIN", "ACCOUNTANT"] },
     ],
   },
-  { href: "/purchase-requests", label: "Yêu cầu mua", icon: PackageCheck, roles: [] as string[] },
+  { href: "/purchase-requests", label: "Tạo yêu cầu", icon: PackageCheck, roles: [] as string[] },
   { href: "/operating-rules", label: "Quy định vận hành", icon: ScrollText, roles: [] as string[] },
   { href: "/currency-conversions", label: "Quy đổi tiền tệ", icon: RefreshCcw, roles: ["ADMIN", "ACCOUNTANT"] },
   { href: "/external-receivables", label: "Công nợ", icon: HandCoins, roles: ["ADMIN", "ACCOUNTANT"] },

@@ -248,6 +248,7 @@ model ExternalReceivablePayment {
   amountVnd            Decimal            @db.Decimal(20, 4) @map("amount_vnd")
   paymentDate          DateTime           @map("payment_date")
   paymentAccountId     String?            @map("payment_account_id")
+  transactionId        String?            @map("transaction_id") @db.VarChar(191)
   note                 String?            @db.Text
   receiptImagePath     String?            @map("receipt_image_path") @db.VarChar(512)
   receiptImageName     String?            @map("receipt_image_name") @db.VarChar(255)
@@ -403,6 +404,7 @@ model Transaction {
   transactionDate    DateTime             @map("transaction_date")
   paymentMethod      String               @map("payment_method")
   paymentAccountId   String?              @map("payment_account_id")
+  affectsWallet      Boolean              @default(false) @map("affects_wallet")
   createdBy          String               @map("created_by")
   approvedBy         String?              @map("approved_by")
   purchaseRequestId  String?              @map("purchase_request_id")

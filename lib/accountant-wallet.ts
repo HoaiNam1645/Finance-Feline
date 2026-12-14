@@ -7,8 +7,9 @@ export type UserUsdWalletEntry = {
   sourceType: "CONVERSION" | "TRANSACTION";
   direction: "IN" | "OUT";
   title: string;
-  amountUsd: number;
-  balanceAfterUsd: number;
+  amount: number;
+  currencyCode: "USD" | "VND";
+  balanceAfter: number;
   occurredAt: string;
   status: string;
   reference: string | null;
@@ -23,8 +24,11 @@ export type UserUsdWallet = {
   fullName: string;
   email: string;
   balanceUsd: number;
+  balanceVnd: number;
   totalInUsd: number;
+  totalInVnd: number;
   totalOutUsd: number;
+  totalOutVnd: number;
   conversionHistory: UserUsdWalletEntry[];
   transactionHistory: UserUsdWalletEntry[];
 };
@@ -60,7 +64,8 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
     }),
     prisma.transaction.findMany({
       where: {
-        currencyCode: "USD",
+        currencyCode: { in: ["USD", "VND"] },
+        affectsWallet: true,
         createdAt: { gte: WALLET_STARTED_AT },
         OR: [
           { approvedBy: { in: ownerIds } },
@@ -73,6 +78,7 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
         createdBy: true,
         approvedBy: true,
         amountOriginal: true,
+        currencyCode: true,
         description: true,
         transactionRef: true,
         transactionDate: true,
@@ -84,7 +90,7 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
   ]);
 
   return owners.map((owner) => {
-    const rawEntries: Omit<UserUsdWalletEntry, "balanceAfterUsd">[] = [
+    const rawEntries: Omit<UserUsdWalletEntry, "balanceAfter">[] = [
       ...conversions
         .filter((conversion) => conversion.createdBy === owner.id && conversion.actualReceivedUsd != null)
         .map((conversion) => ({
@@ -92,7 +98,8 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
           sourceType: "CONVERSION" as const,
           direction: "IN" as const,
           title: `Quy đổi #${conversion.id.slice(-6).toUpperCase()}`,
-          amountUsd: Number(conversion.actualReceivedUsd),
+          amount: Number(conversion.actualReceivedUsd),
+          currencyCode: "USD" as const,
           occurredAt: (conversion.decidedAt ?? conversion.createdAt).toISOString(),
           status: "SUCCEEDED",
           reference: conversion.receiveTransactionId,
@@ -108,7 +115,8 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
           sourceType: "TRANSACTION" as const,
           direction: transaction.direction,
           title: transaction.purchaseRequest?.title ?? transaction.description.split("\n")[0] ?? "Giao dịch chi",
-          amountUsd: Number(transaction.amountOriginal),
+          amount: Number(transaction.amountOriginal),
+          currencyCode: transaction.currencyCode as "USD" | "VND",
           occurredAt: transaction.transactionDate.toISOString(),
           status: transaction.status,
           reference: transaction.transactionRef,
@@ -121,27 +129,31 @@ export async function getUsdWalletsByRole(roleCode: "ADMIN" | "ACCOUNTANT"): Pro
         })),
     ].sort((a, b) => new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime());
 
-    let runningBalance = 0;
+    const runningBalance = { USD: 0, VND: 0 };
     const entriesWithBalance = rawEntries.map((entry) => {
-      if (entry.sourceType === "CONVERSION") runningBalance += entry.amountUsd;
-      if (entry.sourceType === "TRANSACTION" && entry.direction === "IN") runningBalance += entry.amountUsd;
-      if (entry.sourceType === "TRANSACTION" && entry.direction === "OUT") runningBalance -= entry.amountUsd;
-      return { ...entry, balanceAfterUsd: runningBalance };
+      if (entry.direction === "IN") runningBalance[entry.currencyCode] += entry.amount;
+      if (entry.direction === "OUT") runningBalance[entry.currencyCode] -= entry.amount;
+      return { ...entry, balanceAfter: runningBalance[entry.currencyCode] };
     });
-    const totalInUsd = rawEntries
-      .filter((entry) => entry.direction === "IN")
-      .reduce((sum, entry) => sum + entry.amountUsd, 0);
-    const totalOutUsd = rawEntries
-      .filter((entry) => entry.sourceType === "TRANSACTION" && entry.direction === "OUT")
-      .reduce((sum, entry) => sum + entry.amountUsd, 0);
+    const total = (currencyCode: "USD" | "VND", direction: "IN" | "OUT") =>
+      rawEntries
+        .filter((entry) => entry.currencyCode === currencyCode && entry.direction === direction)
+        .reduce((sum, entry) => sum + entry.amount, 0);
+    const totalInUsd = total("USD", "IN");
+    const totalInVnd = total("VND", "IN");
+    const totalOutUsd = total("USD", "OUT");
+    const totalOutVnd = total("VND", "OUT");
 
     return {
       userId: owner.id,
       fullName: owner.fullName,
       email: owner.email,
       balanceUsd: totalInUsd - totalOutUsd,
+      balanceVnd: totalInVnd - totalOutVnd,
       totalInUsd,
+      totalInVnd,
       totalOutUsd,
+      totalOutVnd,
       conversionHistory: entriesWithBalance
         .filter((entry) => entry.sourceType === "CONVERSION")
         .reverse(),

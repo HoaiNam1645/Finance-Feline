@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReceiptImageUploader } from "@/components/app/receipt-image-uploader";
+import { CategoryCascadeFilter } from "@/components/app/category-cascade-filter";
 import { CategoryPickerTree } from "@/components/app/category-picker-tree";
 import { buildCategoryTree, collectSelectableCategories, isStructuredCategory } from "@/lib/category-tree";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -196,7 +197,7 @@ function teamUsersLabel(
 }
 
 function paymentAccountLabelById(paymentAccounts: PaymentAccount[], id: string | null | undefined) {
-  if (!id) return "-";
+  if (!id) return "Tiền mặt";
   const account = paymentAccounts.find((item) => item.id === id);
   return account ? `${account.accountName} - ${account.bankName}` : id;
 }
@@ -579,6 +580,7 @@ export default function TransactionsPage() {
   const [createDescription, setCreateDescription] = useState("");
   const [createTransactionDate, setCreateTransactionDate] = useState(() => toLocalDateTimeInputValue(new Date()));
   const [createReceiptFiles, setCreateReceiptFiles] = useState<File[]>([]);
+  const [createAffectsWallet, setCreateAffectsWallet] = useState(false);
   const [creating, setCreating] = useState(false);
   const [addingReceiptFor, setAddingReceiptFor] = useState<{ id: string; title: string } | null>(null);
   const [addReceiptFiles, setAddReceiptFiles] = useState<File[]>([]);
@@ -711,6 +713,13 @@ export default function TransactionsPage() {
     if (draftDirection === "OUT") return categories.filter((category) => category.type === "EXPENSE" || category.type === "BOTH");
     return categories;
   }, [categories, draftDirection]);
+
+  useEffect(() => {
+    if (categories.length === 0 || draftCategoryId === "__ALL__") return;
+    if (!filteredDraftCategories.some((category) => category.id === draftCategoryId)) {
+      setDraftCategoryId("__ALL__");
+    }
+  }, [categories.length, draftCategoryId, filteredDraftCategories]);
 
   const transactionsApiUrl = useMemo(() => {
     const params = new URLSearchParams();
@@ -1033,6 +1042,7 @@ export default function TransactionsPage() {
       }
       formData.append("amountOriginal", String(amountOriginal));
       formData.append("currencyCode", createCurrencyCode);
+      formData.append("affectsWallet", String(createAffectsWallet));
       formData.append("description", createDescription.trim());
       if (transactionDateIso) {
         formData.append("transactionDate", transactionDateIso);
@@ -1064,6 +1074,7 @@ export default function TransactionsPage() {
       setCreateDescription("");
       setCreateTransactionDate(toLocalDateTimeInputValue(new Date()));
       setCreateReceiptFiles([]);
+      setCreateAffectsWallet(false);
       await refreshRows();
     } finally {
       setCreating(false);
@@ -1386,88 +1397,34 @@ export default function TransactionsPage() {
 
     const header = [
       "STT",
-      "Ma giao dich",
+      "Ngày",
+      "Gốc",
+      "VND",
+      "Người tạo",
+      "User Team",
+      "Tài Khoản",
       "Transaction ID",
-      "Email xuong",
-      "Ngay giao dich",
-      "Ngay tao",
-      "Ngay cap nhat",
-      "Loai",
-      "Nguoi tao",
-      "Nhan vien",
-      "Tai khoan thanh toan",
-      "Ngan hang",
-      "So tai khoan",
-      "Danh muc",
-      "Mo ta",
-      "So tien goc",
-      "Tien te",
-      "Ty gia",
-      "So tien VND",
-      "Yeu cau mua lien quan",
-      "So ghi chu",
-      "So anh chung tu",
-      "Danh sach anh chung tu",
-      "Co dieu chinh",
-      "So lan dieu chinh",
-      "Trang thai dieu chinh gan nhat",
-      "Thoi gian dieu chinh gan nhat",
-      "Hanh dong gan nhat",
-      "Thoi gian hoat dong gan nhat",
-      "So timeline",
+      "Category",
+      "Mô tả",
+      "Cập nhật lần cuối",
     ];
 
     const lines = filteredRows.map((row, index) => {
       const paymentAccountLabel = row.paymentAccount
-        ? `${row.paymentAccount.accountName} - ${row.paymentAccount.ownerName}`
-        : "-";
-      const latestAdjustmentStatus =
-        row.latestAdjustment?.status === "APPROVED"
-          ? "Da duyet"
-          : row.latestAdjustment?.status === "REJECTED"
-            ? "Tu choi"
-            : row.latestAdjustment?.status === "PENDING"
-              ? "Cho duyet"
-              : "-";
-      const latestAction = row.latestActivity ? mapActionLabel(row.latestActivity.action) : "-";
-      const receiptNames = (row.receiptImages ?? []).map((img) => img.fileName).join(" | ");
-      const amountOriginal = Number(row.amountOriginal);
-      const amountVnd = Number(row.amountVnd);
-      const fx =
-        row.currencyCode === "USD" && Number.isFinite(amountOriginal) && amountOriginal > 0
-          ? amountVnd / amountOriginal
-          : 1;
+        ? `${row.paymentAccount.accountName} - ${row.paymentAccount.bankName}`
+        : "Tiền mặt";
       const values = [
         String(index + 1),
-        row.id,
-        row.transactionRef ?? "-",
-        row.workshopEmail ?? "-",
         new Date(row.transactionDate).toLocaleString("vi-VN"),
-        new Date(row.createdAt).toLocaleString("vi-VN"),
-        new Date(row.updatedAt).toLocaleString("vi-VN"),
-        row.direction === "IN" ? "Thu" : "Chi",
+        `${Number(row.amountOriginal).toLocaleString("vi-VN")} ${row.currencyCode}`,
+        Number(row.amountVnd).toLocaleString("vi-VN"),
         row.creator?.fullName ?? "-",
-        row.teamUsers?.length ? row.teamUsers.map((user) => user.fullName).join(" | ") : "-",
+        row.teamUsers?.length ? row.teamUsers.map((user) => user.fullName).join(", ") : "-",
         paymentAccountLabel,
-        row.paymentAccount?.bankName ?? "-",
-        row.paymentAccount?.accountNumber ?? "-",
+        row.transactionRef ?? "-",
         categoryDisplayName(row.category),
         row.description,
-        amountOriginal.toString(),
-        row.currencyCode,
-        Number.isFinite(fx) ? fx.toString() : "-",
-        amountVnd.toString(),
-        row.purchaseRequestId ?? "-",
-        String(row.notes?.length ?? 0),
-        String(row.receiptImages?.length ?? 0),
-        receiptNames || "-",
-        (row.adjustmentCount ?? 0) > 0 ? "Co" : "Khong",
-        String(row.adjustmentCount ?? 0),
-        latestAdjustmentStatus,
-        row.latestAdjustment?.requestedAt ? new Date(row.latestAdjustment.requestedAt).toLocaleString("vi-VN") : "-",
-        latestAction,
-        row.latestActivity?.createdAt ? new Date(row.latestActivity.createdAt).toLocaleString("vi-VN") : "-",
-        String(row.timelineCount ?? 0),
+        new Date(row.updatedAt).toLocaleString("vi-VN"),
       ];
       return values.map((value) => csvEscape(value)).join(",");
     });
@@ -1517,7 +1474,7 @@ export default function TransactionsPage() {
     }
     if (paymentAccountParam && paymentAccountParam !== "__ALL__") {
       const accountLabel =
-        paymentAccountParam === "__NONE__" ? "khong-tai-khoan" : paymentAccountLabelById(paymentAccounts, paymentAccountParam);
+        paymentAccountParam === "__NONE__" ? "tien-mat" : paymentAccountLabelById(paymentAccounts, paymentAccountParam);
       filterParts.push(`acc-${toFilenameSlug(accountLabel)}`);
     }
     if (qParam) {
@@ -1646,8 +1603,8 @@ export default function TransactionsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="space-y-2">
-            <div className="flex flex-wrap items-end gap-2 [&>div]:w-full sm:[&>div]:w-auto">
-              <div className="space-y-1">
+            <div className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-12">
+              <div className="space-y-1 xl:col-span-2">
                 <Label className="text-xs text-muted-foreground">Kỳ lọc</Label>
                 <Select
                   value={draftPeriod}
@@ -1659,7 +1616,7 @@ export default function TransactionsPage() {
                     setDraftDateRange(range);
                   }}
                 >
-                  <SelectTrigger className="w-full sm:w-[140px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Kỳ lọc nhanh" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1672,11 +1629,11 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-3">
                 <Label className="text-xs text-muted-foreground">Khoảng ngày</Label>
                 <Popover>
                   <PopoverTrigger asChild>
-                    <Button type="button" variant="outline" className="w-full sm:w-[250px] justify-start text-left font-normal">
+                    <Button type="button" variant="outline" className="w-full justify-start text-left font-normal">
                       <CalendarIcon className="mr-2 size-4" />
                       {draftDateRange?.from
                         ? `${draftDateRange.from.toLocaleDateString("vi-VN")} - ${
@@ -1698,7 +1655,7 @@ export default function TransactionsPage() {
                   </PopoverContent>
                 </Popover>
               </div>
-              <div className="min-w-[220px] flex-1 space-y-1">
+              <div className="space-y-1 xl:col-span-4">
                 <Label className="text-xs text-muted-foreground">Từ khóa</Label>
                 <Input
                   value={draftSearch}
@@ -1706,10 +1663,10 @@ export default function TransactionsPage() {
                   placeholder="Từ khóa"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-3">
                 <Label className="text-xs text-muted-foreground">Nhân viên</Label>
                 <Select value={draftTeamUserId} onValueChange={setDraftTeamUserId}>
-                  <SelectTrigger className="w-full sm:w-[180px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Nhan vien" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1723,10 +1680,10 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-2">
                 <Label className="text-xs text-muted-foreground">Loại giao dịch</Label>
                 <Select value={draftDirection} onValueChange={(value) => setDraftDirection(value as DirectionFilter)}>
-                  <SelectTrigger className="w-full sm:w-[140px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Loại giao dịch" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1736,26 +1693,18 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 md:col-span-2 xl:col-span-7">
                 <Label className="text-xs text-muted-foreground">Danh mục</Label>
-                <Select value={draftCategoryId} onValueChange={setDraftCategoryId}>
-                  <SelectTrigger className="w-full sm:w-[190px]">
-                    <SelectValue placeholder="Danh mục" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__ALL__">Tất cả danh mục</SelectItem>
-                    {filteredDraftCategories.map((category) => (
-                      <SelectItem key={category.id} value={category.id}>
-                        {categoryDisplayName(category)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <CategoryCascadeFilter
+                  categories={filteredDraftCategories}
+                  value={draftCategoryId}
+                  onValueChange={setDraftCategoryId}
+                />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-3">
                 <Label className="text-xs text-muted-foreground">Có điều chỉnh</Label>
                 <Select value={draftAdjusted} onValueChange={(value) => setDraftAdjusted(value as AdjustedFilter)}>
-                  <SelectTrigger className="w-full sm:w-[170px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Trạng thái điều chỉnh" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1765,13 +1714,13 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-3">
                 <Label className="text-xs text-muted-foreground">Duyệt điều chỉnh</Label>
                 <Select
                   value={draftAdjustmentStatus}
                   onValueChange={(value) => setDraftAdjustmentStatus(value as AdjustmentStatusFilter)}
                 >
-                  <SelectTrigger className="w-full sm:w-[180px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Duyệt điều chỉnh" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1783,15 +1732,15 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 xl:col-span-4">
                 <Label className="text-xs text-muted-foreground">Tài khoản thanh toán</Label>
                 <Select value={draftPaymentAccountId} onValueChange={setDraftPaymentAccountId}>
-                  <SelectTrigger className="w-full sm:w-[220px]">
+                  <SelectTrigger className="w-full">
                     <SelectValue placeholder="Tài khoản thanh toán" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__ALL__">Tất cả tài khoản thanh toán</SelectItem>
-                    <SelectItem value="__NONE__">Không có tài khoản</SelectItem>
+                    <SelectItem value="__NONE__">Tiền mặt</SelectItem>
                     {paymentAccounts.map((account) => (
                       <SelectItem key={account.id} value={account.id}>
                         {account.accountName} - {account.bankName}
@@ -1800,7 +1749,7 @@ export default function TransactionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex items-end gap-2">
+              <div className="flex h-10 items-center gap-2 xl:col-span-5">
                 <Button type="button" variant="secondary" onClick={exportCsv}>
                   Xuất CSV
                 </Button>
@@ -1873,7 +1822,7 @@ export default function TransactionsPage() {
                   <TableCell>
                     {row.paymentAccount
                       ? `${row.paymentAccount.accountName} - ${row.paymentAccount.bankName}`
-                      : "-"}
+                      : "Tiền mặt"}
                   </TableCell>
                   <TableCell className="min-w-[150px]">
                     <Button
@@ -2187,7 +2136,7 @@ export default function TransactionsPage() {
                     <p className="text-sm">
                       {detailModal.paymentAccount
                         ? `${detailModal.paymentAccount.accountName} - ${detailModal.paymentAccount.bankName} (${detailModal.paymentAccount.accountNumber})`
-                        : "-"}
+                        : "Tiền mặt"}
                     </p>
                   </div>
                   <div>
@@ -2486,10 +2435,10 @@ export default function TransactionsPage() {
                     onValueChange={(value) => setAdjustPaymentAccountId(value === "__NONE__" ? "" : value)}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Không chọn tài khoản" />
+                      <SelectValue placeholder="Thanh toán bằng tiền mặt" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="__NONE__">Không chọn tài khoản</SelectItem>
+                      <SelectItem value="__NONE__">Thanh toán bằng tiền mặt</SelectItem>
                       {paymentAccounts.map((account) => (
                         <SelectItem key={account.id} value={account.id}>
                           {account.accountName} - {account.bankName} ({account.accountNumber})
@@ -2653,10 +2602,10 @@ export default function TransactionsPage() {
                 onValueChange={(value) => setCreatePaymentAccountId(value === "__NONE__" ? "" : value)}
               >
                 <SelectTrigger>
-                  <SelectValue placeholder="Không chọn tài khoản" />
+                  <SelectValue placeholder="Thanh toán bằng tiền mặt" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__NONE__">Không chọn tài khoản</SelectItem>
+                  <SelectItem value="__NONE__">Thanh toán bằng tiền mặt</SelectItem>
                   {paymentAccounts.map((account) => (
                     <SelectItem key={account.id} value={account.id}>
                       {account.accountName} - {account.bankName} ({account.accountNumber})
@@ -2778,6 +2727,21 @@ export default function TransactionsPage() {
                 onChange={(event) => setCreateTransactionDate(event.target.value)}
               />
             </div>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+              <input
+                type="checkbox"
+                className="mt-1 size-4"
+                checked={createAffectsWallet}
+                onChange={(event) => setCreateAffectsWallet(event.target.checked)}
+              />
+              <span>
+                <span className="block font-medium">Tác động tới ví kế toán</span>
+                <span className="block text-xs text-muted-foreground">
+                  {createDirection === "IN" ? "Cộng" : "Trừ"} số {createCurrencyCode} này vào ví của người tạo giao dịch.
+                </span>
+              </span>
+            </label>
 
             <div className="grid gap-2">
               <Label>Ảnh chứng từ</Label>

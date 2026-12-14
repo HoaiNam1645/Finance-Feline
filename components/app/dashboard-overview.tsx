@@ -16,6 +16,7 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   CalendarIcon,
+  CircleAlert,
   Minus,
 } from "lucide-react";
 import { type DateRange } from "react-day-picker";
@@ -34,6 +35,8 @@ type DashboardTransaction = {
   amountVnd: number;
   transactionDate: string;
   categoryName: string;
+  categoryCode: string;
+  categoryBranchCode: string;
   categoryParentName: string | null;
   categoryPath: string[];
   categoryRootName: string;
@@ -84,14 +87,17 @@ const CHART_COLORS = {
   loiNhuan: "#3b82f6",
 };
 
-// Slices of one pie are parts of a single measure, so they use one hue stepped by
-// lightness (darkest = biggest). Lightness ordering stays readable under any colour
-// vision, which a 6-hue categorical set does not.
-const SLICE_RAMPS = {
-  income: ["#115e59", "#0f766e", "#0d9488", "#14b8a6", "#2dd4bf", "#99f6e4"],
-  expense: ["#9a3412", "#c2410c", "#ea580c", "#f97316", "#fb923c", "#fed7aa"],
+const SLICE_TONES = {
+  income: { hue: 174, saturation: 66, minLightness: 24, maxLightness: 78 },
+  expense: { hue: 18, saturation: 82, minLightness: 30, maxLightness: 78 },
 };
-const MAX_PIE_SLICES = 6;
+
+function categorySliceColor(tone: "income" | "expense", index: number, count: number) {
+  const palette = SLICE_TONES[tone];
+  const position = count <= 1 ? 0 : index / (count - 1);
+  const lightness = palette.minLightness + position * (palette.maxLightness - palette.minLightness);
+  return `hsl(${palette.hue} ${palette.saturation}% ${lightness}%)`;
+}
 
 type CategoryPieGroup = {
   key: string;
@@ -104,6 +110,8 @@ type CategoryPieGroup = {
 const UNGROUPED_PIE_KEY = "__UNGROUPED__";
 const UNASSIGNED_USER_KEY = "__UNASSIGNED__";
 const UNASSIGNED_ACCOUNT_KEY = "__NO_ACCOUNT__";
+const INTERNAL_FUNDING_CATEGORY_CODES = new Set(["QUY_NOI_BO", "CHI_PHI_SO_CAP_QUY_VAN_H"]);
+const WORKSHOP_BRANCH_CODE = "FELINE_WORKSHOP";
 
 const moneyFormatter = new Intl.NumberFormat("vi-VN");
 
@@ -239,9 +247,11 @@ function StatTile({
 }
 
 function CategoryPieCard({ group, tone }: { group: CategoryPieGroup; tone: "income" | "expense" }) {
-  const ramp = SLICE_RAMPS[tone];
   const chartConfig = Object.fromEntries(
-    group.slices.map((slice, index) => [slice.name, { label: slice.name, color: ramp[index % ramp.length] }])
+    group.slices.map((slice, index) => [
+      slice.name,
+      { label: slice.name, color: categorySliceColor(tone, index, group.slices.length) },
+    ])
   );
 
   return (
@@ -275,7 +285,7 @@ function CategoryPieCard({ group, tone }: { group: CategoryPieGroup; tone: "inco
               strokeWidth={2}
             >
               {group.slices.map((slice, index) => (
-                <Cell key={slice.name} fill={ramp[index % ramp.length]} />
+                <Cell key={slice.name} fill={categorySliceColor(tone, index, group.slices.length)} />
               ))}
             </Pie>
           </PieChart>
@@ -286,10 +296,10 @@ function CategoryPieCard({ group, tone }: { group: CategoryPieGroup; tone: "inco
             <li key={slice.name} className="flex items-center gap-2 text-sm">
               <span
                 className="size-2.5 shrink-0 rounded-[2px]"
-                style={{ backgroundColor: ramp[index % ramp.length] }}
+                style={{ backgroundColor: categorySliceColor(tone, index, group.slices.length) }}
                 aria-hidden
               />
-              <span className="min-w-0 flex-1 truncate">{slice.name}</span>
+              <span className="min-w-0 flex-1 break-words leading-snug">{slice.name}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground">{slice.share.toFixed(1)}%</span>
               <span className="shrink-0 font-medium tabular-nums">{formatMoney(slice.value)}</span>
             </li>
@@ -383,7 +393,7 @@ function BreakdownSection({
                   <p>{nameHeader}</p>
                   <SortableHeader label="Thu" sortKey="income" activeKey={sortKey} direction={sortDirection} onSort={onSort} />
                   <SortableHeader label="Chi" sortKey="expense" activeKey={sortKey} direction={sortDirection} onSort={onSort} />
-                  <SortableHeader label="Lợi nhuận" sortKey="profit" activeKey={sortKey} direction={sortDirection} onSort={onSort} />
+                  <SortableHeader label="Chênh lệch" sortKey="profit" activeKey={sortKey} direction={sortDirection} onSort={onSort} />
                   <SortableHeader label="Số GD" sortKey="count" activeKey={sortKey} direction={sortDirection} onSort={onSort} />
                 </div>
                 <ul className="divide-y">
@@ -475,6 +485,8 @@ export function DashboardOverview({
 
     let incomeTotal = 0;
     let expenseTotal = 0;
+    let internalFundingIncome = 0;
+    let workshopExpense = 0;
     type PieAccumulator = { title: string; subTitle: string | null; slices: Map<string, number> };
     const incomeMap = new Map<string, PieAccumulator>();
     const expenseMap = new Map<string, PieAccumulator>();
@@ -493,6 +505,8 @@ export function DashboardOverview({
 
       if (isIncome) incomeTotal += amount;
       else expenseTotal += amount;
+      if (isIncome && INTERNAL_FUNDING_CATEGORY_CODES.has(transaction.categoryCode)) internalFundingIncome += amount;
+      if (!isIncome && transaction.categoryBranchCode === WORKSHOP_BRANCH_CODE) workshopExpense += amount;
 
       // One pie per level-2 category; its slices are the level-3 children underneath it.
       // Shallower trees fall back to their level-1 parent, and still-unstructured
@@ -547,19 +561,13 @@ export function DashboardOverview({
           const ordered = Array.from(value.slices.entries())
             .map(([name, amount]) => ({ name, value: Math.round(amount) }))
             .sort((a, b) => b.value - a.value);
-          // A pie stays readable up to six parts, so the tail folds into one slice.
-          const head = ordered.slice(0, MAX_PIE_SLICES - 1);
-          const tail = ordered.slice(MAX_PIE_SLICES - 1);
-          const merged = tail.length
-            ? [...head, { name: `Khác (${tail.length} mục)`, value: tail.reduce((sum, item) => sum + item.value, 0) }]
-            : ordered;
-          const total = merged.reduce((sum, item) => sum + item.value, 0);
+          const total = ordered.reduce((sum, item) => sum + item.value, 0);
           return {
             key,
             title: value.title,
             subTitle: value.subTitle,
             total,
-            slices: merged.map((item) => ({
+            slices: ordered.map((item) => ({
               ...item,
               share: total > 0 ? (item.value / total) * 100 : 0,
             })),
@@ -581,6 +589,10 @@ export function DashboardOverview({
       previousRange,
       incomeTotal: Math.round(incomeTotal),
       expenseTotal: Math.round(expenseTotal),
+      internalFundingIncome: Math.round(internalFundingIncome),
+      operatingIncome: Math.round(incomeTotal - internalFundingIncome),
+      workshopExpense: Math.round(workshopExpense),
+      nonWorkshopExpense: Math.round(expenseTotal - workshopExpense),
       previousIncome: Math.round(previousIncome),
       previousExpense: Math.round(previousExpense),
       transactionCount: currentTransactions.length,
@@ -600,9 +612,11 @@ export function DashboardOverview({
     teamOptions,
   ]);
 
-  const profit = analytics.incomeTotal - analytics.expenseTotal;
-  const previousProfit = analytics.previousIncome - analytics.previousExpense;
+  const netCashFlow = analytics.incomeTotal - analytics.expenseTotal;
+  const previousNetCashFlow = analytics.previousIncome - analytics.previousExpense;
+  const provisionalOperatingGap = analytics.operatingIncome - analytics.expenseTotal;
   const expenseRatio = analytics.incomeTotal > 0 ? (analytics.expenseTotal / analytics.incomeTotal) * 100 : 0;
+  const dataStartedAt = transactions[0]?.transactionDate ? new Date(transactions[0].transactionDate) : null;
 
   const sortRows = (rows: BreakdownRow[], key: BreakdownSortKey, direction: SortDirection) => {
     const factor = direction === "asc" ? 1 : -1;
@@ -660,6 +674,35 @@ export function DashboardOverview({
           {analytics.transactionCount} giao dịch trong kỳ
         </Badge>
       </div>
+
+      <Card className="border-amber-200 bg-amber-50/60">
+        <CardContent className="flex gap-3 py-4 text-sm text-amber-950">
+          <CircleAlert className="mt-0.5 size-5 shrink-0 text-amber-700" />
+          <div className="space-y-1">
+            <p className="font-semibold">Dashboard điều hành theo dòng tiền</p>
+            <p className="text-amber-900/80">
+              Các chỉ số hiện dựa trên giao dịch đã ghi sổ. Tiền cấp quỹ nội bộ được tách khỏi thu vận hành; tiền topup xưởng vẫn là dòng tiền ra và chưa được đối soát thành giá vốn thực tế.
+            </p>
+            {dataStartedAt ? (
+              <p className="text-xs text-amber-800">Dữ liệu hiện có từ {dataStartedAt.toLocaleDateString("vi-VN")}.</p>
+            ) : null}
+          </div>
+        </CardContent>
+      </Card>
+
+      <nav className="flex flex-wrap gap-2" aria-label="Điều hướng dashboard">
+        {[
+          ["#executive-overview", "Tổng quan"],
+          ["#operating-view", "Góc nhìn vận hành"],
+          ["#cash-allocation", "Phân bổ dòng tiền"],
+          ["#income-categories", "Thu theo danh mục"],
+          ["#expense-categories", "Chi theo danh mục"],
+        ].map(([href, label]) => (
+          <Button key={href} asChild size="sm" variant="outline">
+            <a href={href}>{label}</a>
+          </Button>
+        ))}
+      </nav>
 
       <Card>
         <CardContent className="flex flex-wrap items-end gap-3 py-4 [&>div]:w-full sm:[&>div]:w-auto">
@@ -744,22 +787,27 @@ export function DashboardOverview({
         </CardContent>
       </Card>
 
+      <section id="executive-overview" className="scroll-mt-6 space-y-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Section 01</p>
+          <h3 className="text-lg font-semibold">Tổng quan dòng tiền</h3>
+        </div>
       <div className={`grid gap-3 sm:grid-cols-2 ${isCompact ? "xl:grid-cols-4" : "xl:grid-cols-5"}`}>
         <StatTile
-          label="Tổng thu"
+          label="Dòng tiền vào"
           value={formatMoney(analytics.incomeTotal)}
           hint={<DeltaBadge current={analytics.incomeTotal} previous={analytics.previousIncome} />}
         />
         <StatTile
-          label="Tổng chi"
+          label="Dòng tiền ra"
           value={formatMoney(analytics.expenseTotal)}
           hint={<DeltaBadge current={analytics.expenseTotal} previous={analytics.previousExpense} invert />}
         />
         <StatTile
-          label="Lợi nhuận"
-          value={`${profit >= 0 ? "+" : ""}${formatMoney(profit)}`}
-          valueClassName={profit >= 0 ? "text-emerald-700" : "text-rose-700"}
-          hint={<DeltaBadge current={profit} previous={previousProfit} />}
+          label="Dòng tiền ròng"
+          value={`${netCashFlow >= 0 ? "+" : ""}${formatMoney(netCashFlow)}`}
+          valueClassName={netCashFlow >= 0 ? "text-emerald-700" : "text-rose-700"}
+          hint={<DeltaBadge current={netCashFlow} previous={previousNetCashFlow} />}
         />
         <StatTile
           label="Tỷ lệ chi/thu"
@@ -774,12 +822,37 @@ export function DashboardOverview({
           />
         )}
       </div>
+      </section>
+
+      <section id="operating-view" className="scroll-mt-6 space-y-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Section 02</p>
+          <h3 className="text-lg font-semibold">Góc nhìn vận hành</h3>
+          <p className="text-sm text-muted-foreground">Tách tiền cấp quỹ khỏi nguồn thu và cô lập dòng tiền chuyển cho xưởng.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatTile label="Thu vận hành" value={formatMoney(analytics.operatingIncome)} hint={<span className="text-xs text-muted-foreground">Không gồm tiền cấp quỹ nội bộ</span>} />
+          <StatTile label="Tiền cấp quỹ nội bộ" value={formatMoney(analytics.internalFundingIncome)} hint={<span className="text-xs text-muted-foreground">Không xem là doanh thu</span>} />
+          <StatTile label="Tiền đã chuyển xưởng" value={formatMoney(analytics.workshopExpense)} hint={<span className="text-xs text-muted-foreground">Chưa đối soát thành giá vốn</span>} />
+          <StatTile
+            label="Chênh lệch tạm tính"
+            value={`${provisionalOperatingGap >= 0 ? "+" : ""}${formatMoney(provisionalOperatingGap)}`}
+            valueClassName={provisionalOperatingGap >= 0 ? "text-emerald-700" : "text-rose-700"}
+            hint={<span className="text-xs text-muted-foreground">Thu vận hành trừ toàn bộ dòng tiền chi</span>}
+          />
+        </div>
+      </section>
 
       {isCompact || isCategoryOnly ? null : (
-        <>
+        <section id="cash-allocation" className="scroll-mt-6 space-y-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Section 03</p>
+            <h3 className="text-lg font-semibold">Phân bổ dòng tiền</h3>
+            <p className="text-sm text-muted-foreground">Theo đối tượng chịu chi và tài khoản thanh toán; không đại diện cho lợi nhuận cá nhân.</p>
+          </div>
       <BreakdownSection
-        title="Thống kê theo nhân viên"
-        description="Thu, chi và lợi nhuận của từng nhân viên trong kỳ. Biểu đồ hiển thị 8 nhân viên đầu theo thứ tự đang sắp xếp."
+        title="Theo đối tượng phân bổ"
+        description="Thu, chi và chênh lệch của từng nhân viên hoặc tài khoản phân bổ trong kỳ."
         rows={sortedUserRows}
         sortKey={userSortKey}
         sortDirection={userSortDirection}
@@ -789,18 +862,18 @@ export function DashboardOverview({
 
       <BreakdownSection
         title="Thống kê theo ngân hàng"
-        description="Dòng tiền ra vào từng tài khoản thanh toán. Biểu đồ hiển thị 8 tài khoản đầu theo thứ tự đang sắp xếp."
+        description="Dòng tiền ra vào và chênh lệch tại từng tài khoản thanh toán."
         rows={sortedAccountRows}
         sortKey={bankSortKey}
         sortDirection={bankSortDirection}
         onSort={toggleBankSort}
         nameHeader="Ngân hàng / tài khoản"
       />
-        </>
+        </section>
       )}
 
       {isCategoryOnly ? null : (
-      <section className="space-y-3">
+      <section id="income-categories" className="scroll-mt-6 space-y-3">
         <div>
           <h3 className="text-lg font-semibold">Thu theo danh mục</h3>
           <p className="text-sm text-muted-foreground">
@@ -820,7 +893,7 @@ export function DashboardOverview({
       </section>
       )}
 
-      <section className="space-y-3">
+      <section id="expense-categories" className="scroll-mt-6 space-y-3">
         <div>
           <h3 className="text-lg font-semibold">Chi theo danh mục</h3>
           <p className="text-sm text-muted-foreground">

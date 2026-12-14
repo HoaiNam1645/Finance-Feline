@@ -61,7 +61,11 @@ export async function AdminDashboard({
         transactionDate: true,
         description: true,
         category: {
-          select: { name: true, parent: { select: { name: true, parent: { select: { name: true } } } } },
+          select: {
+            code: true,
+            name: true,
+            parent: { select: { code: true, name: true, parent: { select: { code: true, name: true } } } },
+          },
         },
         teamUsers: { select: { user: { select: { id: true, fullName: true } } } },
         paymentAccount: { select: { id: true, accountName: true, bankName: true, accountNumber: true } },
@@ -96,6 +100,10 @@ export async function AdminDashboard({
         amountVnd: Number(transaction.amountVnd),
         transactionDate: transaction.transactionDate.toISOString(),
         categoryName: transaction.category.name,
+        categoryCode: transaction.category.code,
+        categoryBranchCode: transaction.category.parent?.parent
+          ? transaction.category.parent.code
+          : transaction.category.code,
         categoryParentName: transaction.category.parent?.name ?? null,
         categoryPath: [
           transaction.category.parent?.parent?.name,
